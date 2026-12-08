@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two-dimensional parallelism for GPT-2 training</title>
+<link rel="stylesheet" href="dist/reset.css"><link rel="stylesheet" href="dist/reveal.css">
+<style>
+:root{--paper:#ffffff;--ink:#191919;--muted:#484848;--accent:#252525}
+body,.reveal-viewport{background:var(--paper)}
+.reveal{font:30px/1.32 Aptos,Arial,Helvetica,sans-serif;color:var(--ink)}
+.reveal .slides{text-align:left}
+.reveal .slides section{box-sizing:border-box;height:720px;padding:64px 72px 32px}
+h1,h2{font-family:"Aptos Display",Aptos,Arial,sans-serif;line-height:1.14;font-weight:400;text-wrap:balance}
+h1{font-size:52px;margin:0 0 35px} h2{font-size:52px;margin:0 0 48px}
+p{margin:18px 0}.lead{font-size:36px;max-width:1000px}.authors{margin-top:70px;color:var(--muted)}
+strong{font-weight:700;color:var(--ink)}ol{margin:30px 0 0 1.3em}li{padding:8px 0}
+table{border-collapse:collapse;width:100%;font-size:28px;font-variant-numeric:tabular-nums}
+th,td{padding:10px 14px;text-align:right;border-bottom:1px solid #cccccc}thead th{border-bottom:2px solid var(--ink);font-size:25px;color:var(--muted)}
+tbody th,thead th:first-child{text-align:left}tbody th{font-weight:500}
+.diagram{display:block;width:83%;height:auto;max-height:285px;object-fit:contain;margin:0 auto 20px}
+.unit{font-size:25px;color:var(--muted)}
+dl{margin:30px 0}dt{font-size:24px;color:var(--muted)}dd{margin:4px 0 26px;font-size:36px}
+.bars{margin:26px 0}.bar{display:grid;grid-template-columns:220px 1fr 100px;gap:15px;align-items:center;margin:21px 0}.bar i{height:20px;background:#848484}.bar:nth-child(3) i{background:var(--accent)}.formula{font-variant-numeric:tabular-nums}
+.reveal .controls,.reveal .progress{color:var(--accent)}
+
+.reveal .slides section.cover{text-align:center;padding-top:295px}
+.cover h1{margin:0 0 22px}.cover .authors{margin:0;font-size:30px;color:#161616}
+.reveal ul{list-style:disc;margin:0 0 22px 1.1em}.reveal li{padding:6px 0}
+.reveal .chart{display:block;width:100%;height:300px;object-fit:contain}
+.reveal .compare{display:grid;grid-template-columns:0.82fr 1.48fr;align-items:center;gap:28px}
+.compare table{font-size:25px}.compare .chart{height:315px}.reveal .diagram{max-height:260px}
+
+.reveal .setup{margin-top:34px}.compare table{font-size:28px}
+.reveal .chart{height:340px}.reveal .compare .chart{height:auto}
+.reveal img[src$="crossover.svg"]{width:95%;max-height:285px}
+.reveal img[src$="schedule.svg"]{width:94%;max-height:290px}
+.methods h2{margin-bottom:24px}
+.method{display:grid;grid-template-columns:0.67fr 1fr;align-items:center;column-gap:36px;padding:13px 0}
+.method + .method{border-top:1px solid #d2d2d2}
+.method h3{margin:0 0 5px;font-size:31px;font-weight:600}
+.method p{margin:0;font-size:25px;line-height:1.24}
+.method img{display:block;width:100%;height:auto}
+.goal .lead{margin-bottom:36px}.goal ul{margin-bottom:32px}
+.weight-check h2,.bucket-check h2{margin-bottom:26px}
+.weight-check p{font-size:28px}.weight-detail{display:grid;grid-template-columns:1fr 1.05fr;gap:30px;align-items:center;margin-top:20px}
+.weight-detail .diagram{width:100%;margin:0}.weight-detail p{margin:0;font-size:25px}
+.bucket-check thead th[colspan]{text-align:center}.bucket-check th,.bucket-check td{padding:7px 14px}
+.placement-check h2{margin-bottom:20px}
+.reveal .placement-check .diagram{width:100%;max-height:310px;margin-bottom:13px}
+.weight-layout{display:grid;grid-template-columns:1fr 1.05fr;gap:20px;align-items:center;margin:18px 0}
+.reveal .weight-layout .diagram{width:100%;max-height:none;margin:0}
+.weight-layout table{font-size:22px}.weight-layout th,.weight-layout td{padding:10px 5px}.weight-layout thead th{font-size:21px}
+</style></head><body><main class="reveal"><div class="slides">
+<section class="cover"><h1>Two-dimensional parallelism for GPT-2 training</h1>
+<p class="authors">Hagyeong Lee and Seungmin Lee<br>Team 1, Cloud Computing Assignment 3</p>
+
+<aside class="notes"><p>0:00–0:15</p><p>Hello everyone. We’re Team 1, Hagyeong Lee and Seungmin Lee. We trained GPT-2 on four GPUs and asked a practical question. If we change how those GPUs share the work, how much faster can training get?</p></aside></section>
+
+<section class="goal"><h2>Tasks 1–3: Which layout trains GPT-2 fastest?</h2>
+<p class="lead">We compared layouts for GPT-2 medium on four K80 GPUs.</p>
+<ul><li>On one node, find the best microbatch count for a four-stage pipeline.</li>
+<li>Across two nodes, compare DP × TP and DP × PP at the same global batch size.</li></ul>
+<p>We measured throughput, peak memory and communication time, then checked whether the ranking changed with batch size or model size.</p>
+<aside class="notes"><p>0:15–0:45</p><p>We had four K80 GPUs throughout the experiment. On one node, we could connect all four stages of a pipeline locally. On two nodes, we had two GPUs on each node, so some part of training had to cross the network. We wanted to know which part to send across, how much memory each layout needed, and whether the answer would change with batch size or model size.</p></aside></section>
+
+<section class="methods"><h2>Tasks 1–3: Data, tensor and pipeline parallelism</h2>
+<div class="method"><div><h3>Data parallelism (DP)</h3><p>Split the batch. Each GPU runs all four layers on its own samples.</p></div><img width="650" height="134" src="as3-figures/dp-two-gpus.svg" alt="Different batches enter two complete copies of layers 1 to 4."></div>
+<div class="method"><div><h3>Tensor parallelism (TP)</h3><p>Split each layer. Both GPUs work on the same samples, each computing its share.</p></div><img width="650" height="134" src="as3-figures/tp-two-gpus.svg" alt="Each column is one layer. Its two halves run on different GPUs for the same batch."></div>
+<div class="method"><div><h3>Pipeline parallelism (PP)</h3><p>Split between layers. A microbatch passes from GPU 0 to GPU 1. GPU 0 can then start the next microbatch.</p></div><img width="650" height="134" src="as3-figures/pp-two-gpus.svg" alt="One microbatch runs through complete layers 1 and 2 on GPU 0, then layers 3 and 4 on GPU 1."></div>
+<aside class="notes"><p>0:45–1:30</p><p>Follow the four colors down the slide. Each color stands for the same layer in all three diagrams. At the top, both GPUs have all four colors. That’s data parallelism: each GPU trains a full copy on different examples, and the replicas average their gradients.</p><p>In the middle, both GPUs see the same examples, but each owns only half of each layer. They exchange partial results inside the model. At the bottom, GPU 0 owns the first two layers and GPU 1 owns the last two. Once GPU 0 passes a microbatch to GPU 1, it can start the next one. Those are the two ways we’ll split each data-parallel replica.</p></aside></section>
+
+<section><h2>Tasks 1–3: Experimental plan</h2>
+<ul><li>Tune a four-stage pipeline on one node.</li><li>Compare two placements for data and tensor parallelism.</li><li>Test a two-stage pipeline on each of two nodes.</li><li>Repeat the comparison with GPT-2 small.</li></ul><p class="unit setup">Main runs: GPT-2 medium, global batch size 16, 256 tokens per sequence.</p>
+<aside class="notes"><p>1:30–1:45</p><p>We started with the single-node pipeline, compared the two hybrid approaches on two nodes, and repeated the comparison with GPT-2 small. For the main comparisons, we used a global batch of sixteen and timed the final 190 of 200 steps.</p></aside></section>
+
+<section><h2>Task 1: PP4 peaked at eight microbatches</h2>
+<img class="chart" src="as3-figures/pp4-speedup.svg" alt="Measured speedup peaks at 2.29 times with eight microbatches, while ideal speedup continues to rise."><p>Eight microbatches gave <strong>1,793 tokens/s</strong>. With 16 microbatches, each held just one example. Throughput fell by 4.1%.</p>
+<aside class="notes"><p>1:45–2:40</p><p>We kept the stage split from Assignment 2 and changed only the number of microbatches. The dashed line shows what four equally fast stages could achieve. Smaller microbatches let more stages work at the same time, so that line keeps rising.</p><p>The measured curve peaks at eight. We got about 1,793 tokens per second, or 2.29 times the throughput with one microbatch. Going to sixteen left just one example in each microbatch, and throughput fell by four percent. Smaller matrix operations and extra launches or transfers could explain part of that drop. Our timing doesn’t separate those effects.</p></aside></section>
+
+<section><h2>Task 1: Where pipeline stages wait</h2>
+<img class="diagram" width="650" height="186" src="as3-figures/schedule.svg" alt="Four stages run eight forward microbatches and then eight backward microbatches in reverse order. Blank slots show idle stages."><p>Each stage works for 8 of the 11 slots in each pass, giving <strong>72.7% ideal utilization.</strong></p><p>Moving one block off the final stage cut peak GPU memory from 6.33 to 5.69 GiB.</p>
+<aside class="notes"><p>2:40–3:20</p><p>Look at the first forward microbatch. GPU 1 has to wait for GPU 0, and GPU 2 has to wait for GPU 1. With eight microbatches, each stage works in eight of the eleven ideal slots per pass.</p><p>We also moved one block off the final stage, which holds the vocabulary projection. Peak memory fell from 6.33 to 5.69 GiB. Throughput rose by just ten tokens per second, less than the difference between two baseline runs. The clearer benefit of that change was memory.</p></aside></section>
+
+<section class="placement-check"><h2>Task 2: Which communication crosses nodes?</h2>
+<img class="diagram" width="1135" height="303" src="as3-figures/placement.svg" alt="Inner keeps tensor parallel groups within nodes. Outer keeps data parallel groups within nodes."><table><thead><tr><th scope="col">20-step loss check</th><th scope="col">Max. absolute difference</th><th scope="col">Tolerance 10⁻⁴</th></tr></thead><tbody><tr><th scope="row">Batch 4 (both layouts)</th><td>1.99 × 10⁻⁴</td><td>Exceeded at steps 18 and 19</td></tr><tr><th scope="row">Batch 6 (both layouts)</th><td>2.26 × 10⁻⁵</td><td>Passed all steps</td></tr></tbody></table>
+<aside class="notes"><p>3:20–4:25</p><p>Now put two GPUs on each node. On the left, GPUs 0 and 1 compute different halves of the same layers. They exchange tensor-parallel results locally. When they average gradients with the other replica, the dashed lines cross the node boundary. On the right, the placement flips. Matching weights sit on the same node, so gradients stay local and tensor-parallel results cross between nodes.</p><p>We checked both layouts against a single GPU over twenty steps with dropout disabled. At batch six, both passed. At batch four, we ran the outer layout as an additional check. It matched inner at every step, including steps eighteen and nineteen, where both exceeded tolerance. Changing placement didn’t explain that discrepancy. What did change with placement was performance.</p></aside></section>
+
+<section><h2>Task 2: Outer placement was fastest at batch 16</h2>
+<div class="compare"><table><thead><tr><th scope="col">Configuration</th><th scope="col">Tokens/s</th></tr></thead><tbody><tr><th scope="row">DP4</th><td>1,679</td></tr><tr><th scope="row">TP4</th><td>1,210</td></tr><tr><th scope="row">DP × TP inner</th><td>1,652</td></tr><tr><th scope="row">DP × TP outer</th><td><strong>1,733</strong></td></tr></tbody></table><img class="chart" src="as3-figures/placement-times.svg" alt="Inner DP and TP take 638.2 and 154.5 ms. Outer DP and TP take 80.5 and 524.3 ms."></div><p>With outer placement, each node averaged its gradients locally. This saved more time in DP than it added in TP.</p>
+<aside class="notes"><p>4:25–5:25</p><p>At batch sixteen, outer placement was fastest of these four configurations, at 1,733 tokens per second. The bars on the right explain the ranking. Read the dark segments first: bringing gradient averaging inside each node cut DP time from about 638 to 81 milliseconds. Moving TP in the other direction cost time, but by a smaller amount.</p><p>On rank zero, total collective time fell by about 188 milliseconds. The whole step became only 117 milliseconds shorter because the rest of the step took longer. That distinction matters when we use communication time to predict what happens at a different batch size.</p></aside></section>
+
+<section><h2>Task 2: Testing the crossover prediction</h2>
+<img class="diagram" width="660" height="205" src="as3-figures/crossover.svg" alt="Rank 0 collective times fitted at batches 8 and 16. At batch 24 the outer measurement falls below its fitted line."><p class="formula">Predicted batch = (634.5 − 81.4) / (32.71 − 9.89) ≈ <strong>24.2</strong></p><p>At batch 24, outer still spent less time in collectives: <strong>781.2 ms</strong> per step versus 883.3 ms for inner.</p>
+<aside class="notes"><p>5:25–6:40</p><p>Our prediction came from two measurements per layout, at batch sizes eight and sixteen. Doubling the batch doubled the TP activation payload. The DP gradient payload stayed fixed because the model had the same parameters. That made outer placement increasingly expensive relative to inner.</p><p>We fitted the two lines shown here. They intersect at about 24.2, so we ran both layouts at batch twenty-four. Look at the outer measurement in the lower right. Outer took about 781 milliseconds in collectives, compared with 883 for inner. Its TP time grew more slowly than the fit predicted. Outer also kept a small throughput lead.</p><p>We tried batches twenty-six and twenty-eight, but both layouts ran out of GPU memory during loss calculation. So we can show where the lines predicted a crossover and how close the throughput results got. We didn’t observe a reversal.</p></aside></section>
+
+<section class="weight-check"><h2>Task 3: Why we tested weight sharing</h2>
+<p>The default pipeline updated the embedding and output weights separately. The Hugging Face reference shared one set of weights. At batch 6, the loss difference exceeded 10⁻³ at steps 12 and 16.</p>
+<div class="weight-layout"><img class="diagram" width="547" height="240" src="as3-figures/pipeline.svg" alt="Each node runs a two-stage pipeline. Corresponding stages on different nodes average gradients."><table><thead><tr><th scope="col">20-step check</th><th scope="col">Reference</th><th scope="col">Max. |Δloss|</th></tr></thead>
+<tbody><tr><th scope="row">Default pipeline</th><td>Tied (Hugging Face)</td><td>1.22 × 10⁻³ (fail)</td></tr>
+<tr><th scope="row">Default pipeline</th><td>Untied</td><td>1.37 × 10⁻⁵ (pass)</td></tr>
+<tr><th scope="row">Revised tied pipeline</th><td>Tied (Hugging Face)</td><td><strong>7.03 × 10⁻⁶ (pass)</strong></td></tr></tbody></table></div>
+<p><strong>Tied implementation.</strong> We summed the two gradients, averaged the sum across replicas once, then used that gradient to update both weights.</p>
+<aside class="notes"><p>6:40–7:55</p><p>For the other hybrid, each node runs a two-stage pipeline. The two nodes average gradients between matching stages. Before using the performance results, we checked whether this pipeline trained like the provided single-GPU model.</p><p>At batch six, the default pipeline exceeded the loss tolerance twice. We had a specific reason to test weight sharing: the pipeline updated its input embedding and output weights independently, while the Hugging Face reference shared those weights.</p><p>We tested that difference from both directions. First, we kept the pipeline and gave the reference independent weights. The maximum loss difference fell below tolerance. Then we kept the original reference and changed our pipeline code. We added the two gradients, averaged the sum across replicas once, and used the same gradient for both copies. That check also passed, with a maximum difference of about seven millionths. The performance sweep on the next slide used the default untied pipeline.</p></aside></section>
+
+<section><h2>Task 3: DP × PP peaked at four microbatches</h2>
+<p class="unit">Throughput (tokens/s) for the default untied DP × PP pipeline with a 14/12 split</p><div class="bars"><div class="bar"><span>1 microbatch</span><i style="width:79.13%"></i><b>1,187</b></div><div class="bar"><span>2 microbatches</span><i style="width:90.40%"></i><b>1,356</b></div><div class="bar"><span>4 microbatches</span><i style="width:94.47%"></i><b>1,417</b></div><div class="bar"><span>8 microbatches</span><i style="width:91.20%"></i><b>1,368</b></div></div><p>Both pipelines peaked at <strong>two examples per microbatch</strong>.<br>PP4: 16 examples ÷ 8 microbatches. DP × PP: 8 examples ÷ 4 per replica.</p>
+<aside class="notes"><p>7:55–8:50</p><p>With two stages per pipeline, four microbatches gave the highest throughput, about 1,417 tokens per second. At first that looks different from the eight we chose on one node. But look at how many examples each pipeline receives. PP4 gets all sixteen. Each two-stage replica gets eight. Both peaks correspond to two examples per microbatch.</p><p>At four microbatches, this shorter pipeline is already eighty percent utilized in the ideal schedule. Going to eight improves that ideal figure, but the measured compute interval actually grew from about 2.04 to 2.12 seconds. Filling more slots didn’t make the step faster.</p></aside></section>
+
+<section><h2>Tasks 2–3: Choosing a layout for GPT-2 medium</h2>
+<table><thead><tr><th scope="col">Layout</th><th scope="col">Nodes</th><th scope="col">Tokens/s</th><th scope="col">Peak GPU memory</th></tr></thead><tbody><tr><th scope="row">PP4 (7/7/7/5)</th><td>1</td><td>1,793</td><td>6.33 GiB</td></tr><tr><th scope="row">DP4</th><td>2</td><td>1,679</td><td>8.07 GiB</td></tr><tr><th scope="row">Outer DP × TP</th><td>2</td><td><strong>1,733</strong></td><td>7.38 GiB</td></tr><tr><th scope="row">DP × PP (untied, 14/12)</th><td>2</td><td>1,417</td><td>6.53 GiB</td></tr></tbody></table><p>With two nodes, outer DP × TP delivered <strong>22% higher throughput</strong> than the best default untied 14/12 run and used 0.86 GiB more GPU memory at peak.</p>
+<aside class="notes"><p>8:50–9:55</p><p>Which would we choose for GPT-2 medium? First check the node column. PP4 ran on one node and reached 1,793 tokens per second with the original stage split. Among the two-node layouts, outer DP with TP led at 1,733.</p><p>The comparison with DP and PP comes with a trade-off. Outer DP with TP was twenty-two percent faster than the best run in the default untied pipeline sweep with the fourteen-twelve split. It also needed 0.86 GiB more peak GPU memory. The two-stage pipeline spent less time on DP communication than DP4, but its longer compute interval outweighed that saving. For this model and batch size, we would choose outer placement when the GPUs are split across two nodes.</p></aside></section>
+
+<section><h2>Extra credit: Tasks 2–3 with GPT-2 small</h2>
+<table><thead><tr><th scope="col">FP32 comparison</th><th scope="col">GPT-2 medium</th><th scope="col">GPT-2 small</th></tr></thead><tbody><tr><th scope="row">One-node PP4</th><td>1,793</td><td>4,758</td></tr><tr><th scope="row">Two-node DP4</th><td>1,679</td><td><strong>4,428</strong></td></tr><tr><th scope="row">Outer DP × TP</th><td><strong>1,733</strong></td><td>4,019</td></tr><tr><th scope="row">Default DP × PP</th><td>1,417</td><td>4,110</td></tr></tbody></table><p class="unit">Throughput in tokens/s. For GPT-2 small on two nodes, we report the median of three runs.</p><p>The DP4 gradient payload fell from 1,353.5 to 474.7 MiB per step.</p>
+<aside class="notes"><p>9:55–11:00</p><p>We repeated the comparison at the same batch size with GPT-2 small. Read down the right-hand column. On two nodes, plain DP4 led at 4,428 tokens per second. Among the two hybrids, DP with PP also moved ahead of outer DP with TP. These two-node numbers for the small model are medians of three runs.</p><p>Why might the ranking change? DP4 had much less to synchronize: its gradient payload fell from about 1,354 to 475 MiB per step. Narrower transformer blocks also do less projection work per byte of TP activation traffic, while each TP rank still computes the vocabulary projection. These effects fit the observed ranking, although we didn’t measure each contribution separately.</p></aside></section>
+
+<section><h2>Tasks 1–3: Our choices for this cluster</h2>
+<dl><dt>Four GPUs on one node</dt><dd>Use PP4 with eight microbatches.</dd><dt>Two nodes, GPT-2 medium</dt><dd>Choose outer DP × TP for the main FP32 workload.</dd><dt>Two nodes, GPT-2 small</dt><dd>DP4 was fastest overall. DP × PP was the faster hybrid.</dd></dl>
+<aside class="notes"><p>11:00–11:30</p><p>On this cluster, we’d use PP4 with eight microbatches when all four GPUs are on one node. Across two nodes, we’d choose outer DP with TP for GPT-2 medium and DP4 for GPT-2 small. The hardware stayed the same, but changing the model changed which communication cost was worth paying. Thank you. We’re happy to take questions.</p></aside></section>
+<section class="bucket-check"><h2>Q&amp;A for Tasks 2–3: Gradient bucketing</h2>
+<table><thead><tr><th rowspan="2" scope="col">Bucket size</th><th colspan="2" scope="colgroup">DP4</th><th colspan="2" scope="colgroup">DP × PP</th></tr>
+<tr><th scope="col">Calls/step</th><th scope="col">Tokens/s</th><th scope="col">Calls/step</th><th scope="col">Tokens/s</th></tr></thead><tbody><tr><th scope="row">Unbucketed</th><td>292</td><td>1,692</td><td>293</td><td>1,424</td></tr><tr><th scope="row">25 MiB</th><td>73</td><td>1,668</td><td>74</td><td>1,423</td></tr><tr><th scope="row">50 MiB</th><td>26</td><td>1,677</td><td>27</td><td>1,420</td></tr><tr><th scope="row">100 MiB</th><td>14</td><td>1,677</td><td>15</td><td>1,423</td></tr><tr><th scope="row">4,096 MiB</th><td>1</td><td>1,682</td><td>2</td><td>1,427</td></tr></tbody></table>
+<p>DP × PP went from <strong>293 reductions to 2</strong>, one per GPU. Throughput changed from 1,424 to 1,427 tokens/s.</p>
+<p class="unit">FP32 gradients. We timed 50 steps after warmup and counted calls on rank 0.</p>
+<aside class="notes"><p>Q&amp;A only</p><p>Without bucketing, we averaged each parameter gradient separately. We then combined gradients on the same device and of the same data type before calling all-reduce. In DP with PP, the largest setting brought us from 293 calls down to two. Each process controls two GPUs, so there’s still one call per GPU.</p><p>The amount of data stayed the same at about 1,550 MiB per process per step. Throughput went from 1,424 to 1,427 tokens per second. In these fifty-step measurements, fewer calls made very little difference to end-to-end throughput.</p></aside></section>
+</div></main><script src="dist/reveal.js"></script><script src="dist/plugin/notes.js"></script>
+<script>Reveal.initialize({width:1280,height:720,margin:0.05,hash:true,center:false,transition:'none',plugins:[RevealNotes]});</script>
+</body></html>

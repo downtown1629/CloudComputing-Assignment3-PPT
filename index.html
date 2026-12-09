@@ -61,6 +61,16 @@ dl{margin:30px 0}dt{font-size:24px;color:var(--muted)}dd{margin:4px 0 26px;font-
 .reveal .slide-number{background:none;color:var(--muted);font:20px/1 Aptos,Arial,Helvetica,sans-serif;right:110px;bottom:26px}
 .reveal .slide-number a{text-decoration:none}
 html.reveal-print .reveal .slide-number-pdf{font-size:20px;right:72px;bottom:34px}
+.reveal .placement-perf .compare + p{margin-top:46px}
+.small-model table + p.unit{font-size:18px}
+.conclusion dt{font-size:27px;font-weight:700;color:var(--ink)}.conclusion dd{font-size:31px;font-weight:400;color:#3a3a3a}
+.reveal .bars + p{margin-top:66px}
+.reveal .choice table + p{margin-top:52px}
+.reveal .small-model p.unit + p{margin-top:42px}
+.reveal .conclusion .caveat{margin-top:86px}
+.reveal .setup{margin-top:100px}
+.reveal .weight-layout{grid-template-columns:0.82fr 1.18fr}.weight-layout tbody th,.weight-layout td{white-space:nowrap}
+.reveal .weight-layout + p{margin-top:55px}
 html.reveal-print .reveal .slides section{padding:64px 72px 32px!important}
 html.reveal-print .reveal .slides section.cover{padding-top:295px!important}
 </style></head><body><main class="reveal"><div class="slides">
@@ -95,7 +105,7 @@ html.reveal-print .reveal .slides section.cover{padding-top:295px!important}
 <aside class="notes"><p>3:05–3:40</p><p>Here’s why more microbatches help. In the first forward pass, GPU 1 waits for GPU 0, and GPU 2 waits for GPU 1. With eight microbatches, each stage works in eight of the eleven slots, so ideal utilization is 72.7 percent. We also moved one block off the last stage. Peak memory fell from 6.33 to 5.69 GiB, while throughput barely changed.</p></aside></section>
 
 <section class="placement-check"><h2>Task 2: Which communication crosses nodes?</h2>
-<img class="diagram" width="1135" height="303" src="as3-figures/placement.svg" alt="Inner keeps tensor parallel groups within nodes. Outer keeps data parallel groups within nodes."><table><thead><tr><th scope="col">20-step loss check</th><th scope="col">Max. absolute difference</th><th scope="col">Tolerance 10⁻⁴</th></tr></thead><tbody><tr><th scope="row">Batch 4 (both layouts)</th><td>1.99 × 10⁻⁴</td><td>Exceeded at steps 18 and 19</td></tr><tr><th scope="row">Batch 6 (both layouts)</th><td>2.26 × 10⁻⁵</td><td>Passed all steps</td></tr></tbody></table>
+<img class="diagram" width="1135" height="326" src="as3-figures/placement.svg" alt="Inner keeps tensor parallel groups within nodes. Outer keeps data parallel groups within nodes."><table><thead><tr><th scope="col">20-step loss check</th><th scope="col">Max. absolute difference</th><th scope="col">Tolerance 10⁻⁴</th></tr></thead><tbody><tr><th scope="row">Batch 4 (both layouts)</th><td>1.99 × 10⁻⁴</td><td>Exceeded at steps 18 and 19</td></tr><tr><th scope="row">Batch 6 (both layouts)</th><td>2.26 × 10⁻⁵</td><td>Passed all steps</td></tr></tbody></table>
 <aside class="notes"><p>3:40–4:25</p><p>Now put two GPUs on each node. On the left is inner placement. The tensor-parallel pair shares a node, so TP results stay local and gradient averaging crosses the network. Outer placement, on the right, flips that. Matching weights share a node, so gradients stay local and TP results cross nodes.</p><p>We checked both layouts against a single GPU over twenty steps with dropout disabled. At batch six, both passed. At batch four, both exceeded tolerance at the same two steps, so placement didn’t cause that gap.</p></aside></section>
 
 <section class="placement-perf"><h2>Task 2: Outer placement was fastest at batch 16</h2>
@@ -107,13 +117,13 @@ html.reveal-print .reveal .slides section.cover{padding-top:295px!important}
 <aside class="notes"><p>5:10–6:05</p><p>TP traffic grows with the batch. DP traffic doesn’t, because the number of parameters stays the same. So a large enough batch should favor inner placement. We fitted lines through batches eight and sixteen. They cross at about 24.2, so above roughly 24 the fit predicts inner would be faster.</p><p>Then we tested batch 24. Outer still spent less time in collectives, 781 milliseconds against 883 for inner, because its TP time grew more slowly than the fit predicted. Batches 26 and 28 ran out of GPU memory, so we couldn’t observe a reversal.</p></aside></section>
 
 <section class="weight-check"><h2>Task 3: Why we tested weight sharing</h2>
-<p>The default pipeline updated the embedding and output weights separately. The Hugging Face reference shared one set of weights. At batch 6, the loss difference exceeded 10⁻³ at steps 12 and 16.</p>
-<div class="weight-layout"><img class="diagram" width="547" height="240" src="as3-figures/pipeline.svg" alt="Each node runs a two-stage pipeline. Corresponding stages on different nodes average gradients."><table><thead><tr><th scope="col">20-step check</th><th scope="col">Reference</th><th scope="col">Max. |Δloss|</th></tr></thead>
+<p>The default pipeline updated the embedding and output weights separately. The Hugging Face reference shared one set of weights.</p>
+<div class="weight-layout"><img class="diagram" width="547" height="240" src="as3-figures/pipeline.svg" alt="Each node runs a two-stage pipeline. Corresponding stages on different nodes average gradients."><table><thead><tr><th scope="col">20-step check</th><th scope="col">Reference</th><th scope="col">Max. |Δloss|<br>(tolerance 10⁻³)</th></tr></thead>
 <tbody><tr><th scope="row">Default pipeline</th><td>Tied (Hugging Face)</td><td>1.22 × 10⁻³ (fail)</td></tr>
 <tr><th scope="row">Default pipeline</th><td>Untied</td><td>1.37 × 10⁻⁵ (pass)</td></tr>
 <tr><th scope="row">Revised tied pipeline</th><td>Tied (Hugging Face)</td><td><strong>7.03 × 10⁻⁶ (pass)</strong></td></tr></tbody></table></div>
 <p><strong>Tied implementation.</strong> We summed the two gradients, averaged the sum across replicas once, then used that gradient to update both weights.</p>
-<aside class="notes"><p>6:05–7:00</p><p>For the other hybrid, each node runs a two-stage pipeline, and matching stages average gradients across nodes. Before trusting its speed, we checked its loss. At batch six, the default pipeline exceeded tolerance twice.</p><p>The reason was weight sharing. Our pipeline updated the input embedding and the output weights separately, while the Hugging Face reference shares them. We tested this from both sides. Giving the reference separate weights made the check pass. Then we tied the weights in our pipeline: add the two gradients, average the sum across replicas once, and update both copies. That passed too. The performance sweep on the next slide uses the default untied pipeline.</p></aside></section>
+<aside class="notes"><p>6:05–7:00</p><p>For the other hybrid, each node runs a two-stage pipeline, and matching stages average gradients across nodes. Before trusting its speed, we checked its loss. At batch six, the default pipeline’s loss differed from the reference by more than ten to the minus three, at steps twelve and sixteen.</p><p>The reason was weight sharing. Our pipeline updated the input embedding and the output weights separately, while the Hugging Face reference shares them. We tested this from both sides. Giving the reference separate weights made the check pass. Then we tied the weights in our pipeline: add the two gradients, average the sum across replicas once, and update both copies. That passed too. The performance sweep on the next slide uses the default untied pipeline.</p></aside></section>
 
 <section><h2>Task 3: DP × PP peaked at four microbatches</h2>
 <p class="unit">Throughput (tokens/s) for the default untied DP × PP pipeline with a 14/12 split</p><div class="bars"><div class="bar"><span>1 microbatch</span><i style="width:79.13%"></i><b>1,187</b></div><div class="bar"><span>2 microbatches</span><i style="width:90.40%"></i><b>1,356</b></div><div class="bar"><span>4 microbatches</span><i style="width:94.47%"></i><b>1,417</b></div><div class="bar"><span>8 microbatches</span><i style="width:91.20%"></i><b>1,368</b></div></div><p>Both pipelines peaked at <strong>two examples per microbatch</strong>.<br>PP4: 16 examples ÷ 8 microbatches. DP × PP: 8 examples ÷ 4 per replica.</p>

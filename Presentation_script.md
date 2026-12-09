@@ -70,7 +70,7 @@ Then we tested batch 24. Outer still spent less time in collectives, 781 millise
 
 6:05–7:00
 
-For the other hybrid, each node runs a two-stage pipeline, and matching stages average gradients across nodes. Before trusting its speed, we checked its loss. At batch six, the default pipeline exceeded tolerance twice.
+For the other hybrid, each node runs a two-stage pipeline, and matching stages average gradients across nodes. Before trusting its speed, we checked its loss. At batch six, the default pipeline’s loss differed from the reference by more than ten to the minus three, at steps twelve and sixteen.
 
 The reason was weight sharing. Our pipeline updated the input embedding and the output weights separately, while the Hugging Face reference shares them. We tested this from both sides. Giving the reference separate weights made the check pass. Then we tied the weights in our pipeline: add the two gradients, average the sum across replicas once, and update both copies. That passed too. The performance sweep on the next slide uses the default untied pipeline.
 

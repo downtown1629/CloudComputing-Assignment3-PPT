@@ -88,7 +88,7 @@ So which layout for GPT-2 medium? On one node, PP4 was fastest at 1,793 tokens p
 
 The last column shows why. DP4 sends 1,354 MiB of gradients across nodes every step, which takes 831 milliseconds. Outer keeps its 777 MiB of gradients local, at 81 milliseconds, and pays 524 for TP. DP with PP spends less time on gradients than DP4, but its pipeline compute takes about two seconds per step.
 
-## 13. Extra credit: Tasks 2–3 with GPT-2 small
+## 13. Extra question: Tasks 2–3 with GPT-2 small
 
 8:25–9:20
 

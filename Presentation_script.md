@@ -1,114 +1,106 @@
 # Two-dimensional parallelism for GPT-2 training
 
-Team 1 | 12-minute presentation. Slides 1–14 run to 11:30. Slide 15 is for questions.
+Team 1 | 12-minute slot. Slides 1–14 run to 10:00, which leaves about two minutes for questions. Slides 15 and 16 are backups for Q&A.
 
 ## 1. Two-dimensional parallelism for GPT-2 training
 
-0:00–0:15
+0:00–0:20
 
-Hello everyone. We’re Team 1, Hagyeong Lee and Seungmin Lee. We trained GPT-2 on four GPUs and asked a practical question. If we change how those GPUs share the work, how much faster can training get?
+Hello everyone. We’re Team 1, Hagyeong Lee and Seungmin Lee. We trained GPT-2 on four GPUs and asked one question. If we change how those GPUs share the work, how much faster can training get?
 
 ## 2. Tasks 1–3: Which layout trains GPT-2 fastest?
 
-0:15–0:45
+0:20–0:50
 
-We had four K80 GPUs throughout the experiment. On one node, we could connect all four stages of a pipeline locally. On two nodes, we had two GPUs on each node, so some part of training had to cross the network. We wanted to know which part to send across, how much memory each layout needed, and whether the answer would change with batch size or model size.
+We had four K80 GPUs. On one node, all four stages of a pipeline could talk locally. On two nodes, two GPUs sat on each node, so some traffic had to cross the network. We wanted to know which traffic to send across, what each layout cost in memory, and whether the answer changed with batch size or model size.
 
 ## 3. Tasks 1–3: Data, tensor and pipeline parallelism
 
-0:45–1:30
+0:50–1:45
 
-Follow the four colors down the slide. Each color stands for the same layer in all three diagrams. At the top, both GPUs have all four colors. That’s data parallelism: each GPU trains a full copy on different examples, and the replicas average their gradients.
+Follow the four colors down the slide. Each color is the same layer in all three diagrams. At the top, both GPUs hold all four layers. That’s data parallelism: each GPU trains a full copy on different examples, and the copies average their gradients.
 
-In the middle, both GPUs see the same examples, but each owns only half of each layer. They exchange partial results inside the model. At the bottom, GPU 0 owns the first two layers and GPU 1 owns the last two. Once GPU 0 passes a microbatch to GPU 1, it can start the next one. Those are the two ways we’ll split each data-parallel replica.
+In the middle, both GPUs see the same examples, but each owns half of every layer, so they exchange partial results inside the model. At the bottom, GPU 0 owns the first two layers and GPU 1 owns the last two. Once GPU 0 hands a microbatch to GPU 1, it can start the next one.
 
 ## 4. Tasks 1–3: Experimental plan
 
-1:30–1:45
+1:45–2:05
 
-We started with the single-node pipeline, compared the two hybrid approaches on two nodes, and repeated the comparison with GPT-2 small. For the main comparisons, we used a global batch of sixteen and timed the final 190 of 200 steps.
+We tuned the single-node pipeline first, then compared the two hybrids on two nodes, and repeated that comparison with GPT-2 small. The main runs used a global batch of sixteen, and we timed the last 190 of 200 steps.
 
 ## 5. Task 1: PP4 peaked at eight microbatches
 
-1:45–2:40
+2:05–3:05
 
-We kept the stage split from Assignment 2 and changed only the number of microbatches. The dashed line shows what four equally fast stages could achieve. Smaller microbatches let more stages work at the same time, so that line keeps rising.
+We kept the stage split from Assignment 2 and changed only the number of microbatches. The dashed line shows what four equally fast stages could achieve. The measured curve peaks at eight microbatches: 1,793 tokens per second, or 2.29 times the run with one microbatch.
 
-The measured curve peaks at eight. We got about 1,793 tokens per second, or 2.29 times the throughput with one microbatch. Going to sixteen left just one example in each microbatch, and throughput fell by four percent. Smaller matrix operations and extra launches or transfers could explain part of that drop. Our timing doesn’t separate those effects.
+At sixteen, each microbatch held a single example and throughput fell by 4.1 percent. Compute time rose from 2,187 to 2,286 milliseconds, so the extra overlap didn’t pay for itself. The table shows peak memory. GPU 3 is always the highest because it holds the vocabulary projection. Its peak fell from 7.00 GiB with one microbatch to 6.33 with eight.
 
 ## 6. Task 1: Where pipeline stages wait
 
-2:40–3:20
+3:05–3:40
 
-Look at the first forward microbatch. GPU 1 has to wait for GPU 0, and GPU 2 has to wait for GPU 1. With eight microbatches, each stage works in eight of the eleven ideal slots per pass.
-
-We also moved one block off the final stage, which holds the vocabulary projection. Peak memory fell from 6.33 to 5.69 GiB. Throughput rose by just ten tokens per second, less than the difference between two baseline runs. The clearer benefit of that change was memory.
+Here’s why more microbatches help. In the first forward pass, GPU 1 waits for GPU 0, and GPU 2 waits for GPU 1. With eight microbatches, each stage works in eight of the eleven slots, so ideal utilization is 72.7 percent. We also moved one block off the last stage. Peak memory fell from 6.33 to 5.69 GiB, while throughput barely changed.
 
 ## 7. Task 2: Which communication crosses nodes?
 
-3:20–4:25
+3:40–4:25
 
-Now put two GPUs on each node. On the left, GPUs 0 and 1 compute different halves of the same layers. They exchange tensor-parallel results locally. When they average gradients with the other replica, the dashed lines cross the node boundary. On the right, the placement flips. Matching weights sit on the same node, so gradients stay local and tensor-parallel results cross between nodes.
+Now put two GPUs on each node. On the left is inner placement. The tensor-parallel pair shares a node, so TP results stay local and gradient averaging crosses the network. Outer placement, on the right, flips that. Matching weights share a node, so gradients stay local and TP results cross nodes.
 
-We checked both layouts against a single GPU over twenty steps with dropout disabled. At batch six, both passed. At batch four, we ran the outer layout as an additional check. It matched inner at every step, including steps eighteen and nineteen, where both exceeded tolerance. Changing placement didn’t explain that discrepancy. What did change with placement was performance.
+We checked both layouts against a single GPU over twenty steps with dropout disabled. At batch six, both passed. At batch four, both exceeded tolerance at the same two steps, so placement didn’t cause that gap.
 
 ## 8. Task 2: Outer placement was fastest at batch 16
 
-4:25–5:25
+4:25–5:10
 
-At batch sixteen, outer placement was fastest of these four configurations, at 1,733 tokens per second. The bars on the right explain the ranking. Read the dark segments first: bringing gradient averaging inside each node cut DP time from about 638 to 81 milliseconds. Moving TP in the other direction cost time, but by a smaller amount.
+At batch sixteen, outer placement was fastest at 1,733 tokens per second. It used the same 7.38 GiB as inner, less than DP4 or TP4. Both placements move almost the same data each step: about 777 MiB of gradients and 768 MiB of TP results. What matters is which one crosses nodes.
 
-On rank zero, total collective time fell by about 188 milliseconds. The whole step became only 117 milliseconds shorter because the rest of the step took longer. That distinction matters when we use communication time to predict what happens at a different batch size.
+Read the dark bars. Keeping gradient averaging inside each node cut DP time from 638 to 81 milliseconds. TP got slower, but by less. On rank zero, total collective time fell by about 188 milliseconds.
 
 ## 9. Task 2: Testing the crossover prediction
 
-5:25–6:40
+5:10–6:05
 
-Our prediction came from two measurements per layout, at batch sizes eight and sixteen. Doubling the batch doubled the TP activation payload. The DP gradient payload stayed fixed because the model had the same parameters. That made outer placement increasingly expensive relative to inner.
+TP traffic grows with the batch. DP traffic doesn’t, because the number of parameters stays the same. So a large enough batch should favor inner placement. We fitted lines through batches eight and sixteen. They cross at about 24.2, so above roughly 24 the fit predicts inner would be faster.
 
-We fitted the two lines shown here. They intersect at about 24.2, so we ran both layouts at batch twenty-four. Look at the outer measurement in the lower right. Outer took about 781 milliseconds in collectives, compared with 883 for inner. Its TP time grew more slowly than the fit predicted. Outer also kept a small throughput lead.
-
-We tried batches twenty-six and twenty-eight, but both layouts ran out of GPU memory during loss calculation. So we can show where the lines predicted a crossover and how close the throughput results got. We didn’t observe a reversal.
+Then we tested batch 24. Outer still spent less time in collectives, 781 milliseconds against 883 for inner, because its TP time grew more slowly than the fit predicted. Batches 26 and 28 ran out of GPU memory, so we couldn’t observe a reversal.
 
 ## 10. Task 3: Why we tested weight sharing
 
-6:40–7:55
+6:05–7:00
 
-For the other hybrid, each node runs a two-stage pipeline. The two nodes average gradients between matching stages. Before using the performance results, we checked whether this pipeline trained like the provided single-GPU model.
+For the other hybrid, each node runs a two-stage pipeline, and matching stages average gradients across nodes. Before trusting its speed, we checked its loss. At batch six, the default pipeline exceeded tolerance twice.
 
-At batch six, the default pipeline exceeded the loss tolerance twice. We had a specific reason to test weight sharing: the pipeline updated its input embedding and output weights independently, while the Hugging Face reference shared those weights.
-
-We tested that difference from both directions. First, we kept the pipeline and gave the reference independent weights. The maximum loss difference fell below tolerance. Then we kept the original reference and changed our pipeline code. We added the two gradients, averaged the sum across replicas once, and used the same gradient for both copies. That check also passed, with a maximum difference of about seven millionths. The performance sweep on the next slide used the default untied pipeline.
+The reason was weight sharing. Our pipeline updated the input embedding and the output weights separately, while the Hugging Face reference shares them. We tested this from both sides. Giving the reference separate weights made the check pass. Then we tied the weights in our pipeline: add the two gradients, average the sum across replicas once, and update both copies. That passed too. The performance sweep on the next slide uses the default untied pipeline.
 
 ## 11. Task 3: DP × PP peaked at four microbatches
 
-7:55–8:50
+7:00–7:35
 
-With two stages per pipeline, four microbatches gave the highest throughput, about 1,417 tokens per second. At first that looks different from the eight we chose on one node. But look at how many examples each pipeline receives. PP4 gets all sixteen. Each two-stage replica gets eight. Both peaks correspond to two examples per microbatch.
-
-At four microbatches, this shorter pipeline is already eighty percent utilized in the ideal schedule. Going to eight improves that ideal figure, but the measured compute interval actually grew from about 2.04 to 2.12 seconds. Filling more slots didn’t make the step faster.
+With two stages, four microbatches gave the best throughput, 1,417 tokens per second. That looks different from the eight we chose on one node, but count the examples. PP4 gets all sixteen. Each two-stage replica gets eight. Both peaks come at two examples per microbatch. Eight microbatches would improve the ideal schedule, but measured compute grew from about 2.04 to 2.12 seconds.
 
 ## 12. Tasks 2–3: Choosing a layout for GPT-2 medium
 
-8:50–9:55
+7:35–8:25
 
-Which would we choose for GPT-2 medium? First check the node column. PP4 ran on one node and reached 1,793 tokens per second with the original stage split. Among the two-node layouts, outer DP with TP led at 1,733.
+So which layout for GPT-2 medium? On one node, PP4 was fastest at 1,793 tokens per second. Across two nodes, outer DP with TP led at 1,733. That’s 22 percent faster than DP with PP, for 0.86 GiB more memory.
 
-The comparison with DP and PP comes with a trade-off. Outer DP with TP was twenty-two percent faster than the best run in the default untied pipeline sweep with the fourteen-twelve split. It also needed 0.86 GiB more peak GPU memory. The two-stage pipeline spent less time on DP communication than DP4, but its longer compute interval outweighed that saving. For this model and batch size, we would choose outer placement when the GPUs are split across two nodes.
+The last column shows why. DP4 sends 1,354 MiB of gradients across nodes every step, which takes 831 milliseconds. Outer keeps its 777 MiB of gradients local, at 81 milliseconds, and pays 524 for TP. DP with PP spends less time on gradients than DP4, but its pipeline compute takes about two seconds per step.
 
 ## 13. Extra credit: Tasks 2–3 with GPT-2 small
 
-9:55–11:00
+8:25–9:20
 
-We repeated the comparison at the same batch size with GPT-2 small. Read down the right-hand column. On two nodes, plain DP4 led at 4,428 tokens per second. Among the two hybrids, DP with PP also moved ahead of outer DP with TP. These two-node numbers for the small model are medians of three runs.
+We repeated the comparison with GPT-2 small. Did the ranking change? Yes. On two nodes, plain DP4 was fastest at 4,428 tokens per second, and DP with PP overtook outer DP with TP among the hybrids.
 
-Why might the ranking change? DP4 had much less to synchronize: its gradient payload fell from about 1,354 to 475 MiB per step. Narrower transformer blocks also do less projection work per byte of TP activation traffic, while each TP rank still computes the vocabulary projection. These effects fit the observed ranking, although we didn’t measure each contribution separately.
+Here’s how it scales. Compute grows with tokens times the hidden size squared. TP traffic grows with tokens times the hidden size. DP traffic depends only on the number of parameters. GPT-2 small is narrower, so TP moves more bytes for each unit of compute. Meanwhile, DP4’s gradient payload shrank from 1,354 to 475 MiB per step. Both effects push away from tensor parallelism.
 
 ## 14. Tasks 1–3: Our choices for this cluster
 
-11:00–11:30
+9:20–10:00
 
-On this cluster, we’d use PP4 with eight microbatches when all four GPUs are on one node. Across two nodes, we’d choose outer DP with TP for GPT-2 medium and DP4 for GPT-2 small. The hardware stayed the same, but changing the model changed which communication cost was worth paying. Thank you. We’re happy to take questions.
+On this cluster, we’d use PP4 with eight microbatches on one node. Across two nodes, we’d choose outer DP with TP for GPT-2 medium and DP4 for GPT-2 small. The other choice could win with a larger vocabulary projection relative to the blocks, with larger batches or longer sequences, where TP traffic grows and DP traffic doesn’t, or with GPUs that have more memory. Thank you. We’re happy to take questions.
 
 ## 15. Q&A for Tasks 2–3: Gradient bucketing
 
@@ -117,3 +109,9 @@ Q&A only
 Without bucketing, we averaged each parameter gradient separately. We then combined gradients on the same device and of the same data type before calling all-reduce. In DP with PP, the largest setting brought us from 293 calls down to two. Each process controls two GPUs, so there’s still one call per GPU.
 
 The amount of data stayed the same at about 1,550 MiB per process per step. Throughput went from 1,424 to 1,427 tokens per second. In these fifty-step measurements, fewer calls made very little difference to end-to-end throughput.
+
+## 16. Backup: FP16 gradient communication
+
+Q&A only
+
+Our main results are FP32. We also tried sending DP gradients in FP16 while keeping compute in FP32. That halves every DP payload. DP4 gained the most, 16.5 percent, reaching 1,957 tokens per second, which is faster than outer DP with TP. Outer barely changed because its gradients already stay inside each node. So with FP16 gradient communication, the two-node ranking for GPT-2 medium would favor DP4. We measured throughput only; we didn’t check FP16 loss over a long run.

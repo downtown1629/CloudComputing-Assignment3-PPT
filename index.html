@@ -58,6 +58,9 @@ dl{margin:30px 0}dt{font-size:24px;color:var(--muted)}dd{margin:4px 0 26px;font-
 .small-model table{font-size:24px}.small-model th,.small-model td{padding:7px 12px}.small-model p{font-size:24px;margin:10px 0}.small-model p.unit{font-size:21px}
 .conclusion dl{margin:10px 0 0}.conclusion dd{margin-bottom:20px}.conclusion .caveat{font-size:25px;margin-top:8px}
 .fp16-check h2{margin-bottom:26px}.fp16-check table{font-size:23px}.fp16-check th,.fp16-check td{padding:9px 10px}.fp16-check thead th{font-size:20px}.fp16-check p{font-size:26px}.fp16-check p.unit{font-size:21px}
+.reveal .slide-number{background:none;color:var(--muted);font:20px/1 Aptos,Arial,Helvetica,sans-serif;right:110px;bottom:26px}
+.reveal .slide-number a{text-decoration:none}
+html.reveal-print .reveal .slide-number-pdf{font-size:20px;right:72px;bottom:34px}
 html.reveal-print .reveal .slides section{padding:64px 72px 32px!important}
 html.reveal-print .reveal .slides section.cover{padding-top:295px!important}
 </style></head><body><main class="reveal"><div class="slides">
@@ -139,5 +142,5 @@ html.reveal-print .reveal .slides section.cover{padding-top:295px!important}
 <p class="unit">Only the DP all-reduce runs in FP16; compute stays FP32. DP × PP uses the tied 14/12 pipeline with four microbatches. Global batch 16.</p>
 <aside class="notes"><p>Q&amp;A only</p><p>Our main results are FP32. We also tried sending DP gradients in FP16 while keeping compute in FP32. That halves every DP payload. DP4 gained the most, 16.5 percent, reaching 1,957 tokens per second, which is faster than outer DP with TP. Outer barely changed because its gradients already stay inside each node. So with FP16 gradient communication, the two-node ranking for GPT-2 medium would favor DP4. We measured throughput only; we didn’t check FP16 loss over a long run.</p></aside></section>
 </div></main><script src="dist/reveal.js"></script><script src="dist/plugin/notes.js"></script>
-<script>Reveal.initialize({width:1280,height:720,margin:0.05,hash:true,center:false,transition:'none',plugins:[RevealNotes]});</script>
+<script>Reveal.initialize({width:1280,height:720,margin:0.05,hash:true,center:false,transition:'none',slideNumber:'c',showSlideNumber:'all',plugins:[RevealNotes]});</script>
 </body></html>
